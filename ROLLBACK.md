@@ -102,3 +102,13 @@ git reset --hard backup/before-calorie-fixes-2026-12-16
 | SHA256 | `60d37a5cff4dd6892a193d2abbebb61c208d5ed74a88f9aa5a076d62e5e61187` |
 | Тесты | 142 passed |
 | Релиз | https://github.com/taihin8/calorie-counter/releases/tag/v1.3.1 |
+
+## Правки 1.3.2 (2026-12-16, локально, не выложены)
+
+| Что | Значение |
+|---|---|
+| Коммиты | `8224fa5` (фоновый звук будильника), `fac2aa6` (версия 1.3.2), `c75d122` (патч Dart) |
+| Точка отката | тег `v1.3.1` |
+| APK | `build/apk/calorie-counter.apk`, versionCode 22 |
+| SHA256 | `9cfcc5bc55bb59e2d2ca0cee3a959036819096996f08b1852f4a15da6991fc31` |
+| Тесты | 146 passed |

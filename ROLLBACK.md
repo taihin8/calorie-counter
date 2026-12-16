@@ -81,7 +81,7 @@ git reset --hard backup/before-calorie-fixes-2026-12-16
 | SHA256 | `84416f452bba15ca5e3268addaf75f3a5f78359b0dbdac4355418fd32752af6f` |
 | Тесты | 138 passed |
 
-## Правки 1.3.0 (2026-12-16, локально, не выложены)
+## Релиз 1.3.0 (2026-12-16)
 
 | Что | Значение |
 |---|---|
@@ -90,3 +90,4 @@ git reset --hard backup/before-calorie-fixes-2026-12-16
 | APK | `build/apk/calorie-counter.apk`, versionCode 20 |
 | SHA256 | `2a2419ef2e0059254d8b15c7b26819993a96cc13ae39055fb9893cf2f3e332cc` |
 | Тесты | 141 passed |
+| Релиз | https://github.com/taihin8/calorie-counter/releases/tag/v1.3.0 |

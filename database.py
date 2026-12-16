@@ -120,6 +120,10 @@ def init_db():
             last_stage TEXT,
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
     ''')
     # миграция: добавляем колонку цели калорий
     cols = [r['name'] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
@@ -131,10 +135,20 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN note_font_size INTEGER DEFAULT 10")
     if 'reminder_font_size' not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN reminder_font_size INTEGER DEFAULT 10")
-    # миграция: заметки бывают на день или постоянные
+    # миграция: заметки бывают на день или постоянные.
+    # Заметки, созданные до появления категорий, считаются постоянными.
     note_cols = [r['name'] for r in conn.execute("PRAGMA table_info(notes)").fetchall()]
     if 'kind' not in note_cols:
-        conn.execute("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'day'")
+        conn.execute("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'permanent'")
+    migrated = conn.execute(
+        "SELECT value FROM meta WHERE key = ?", ("notes_kind_v1",)).fetchone()
+    if not migrated:
+        # 1.3.0 уже успел пометить старые заметки как 'day' — переносим их
+        # в постоянные один раз; заметки на день, созданные позже, не трогаем.
+        conn.execute("UPDATE notes SET kind = 'permanent' WHERE kind = 'day'")
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            ("notes_kind_v1", "1"))
     # миграция: отметка последнего звонка (чтобы не звонить дважды)
     alarm_cols = [r['name'] for r in conn.execute("PRAGMA table_info(alarms)").fetchall()]
     if 'last_fired' not in alarm_cols:

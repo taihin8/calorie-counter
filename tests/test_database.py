@@ -210,8 +210,35 @@ def test_notes_kind_migration_from_old_schema():
     database.init_db()
     cols = [r['name'] for r in database.get_db().execute("PRAGMA table_info(notes)").fetchall()]
     assert 'kind' in cols
-    old = database.get_notes(1, '2026-01-01', kind='day')
+    # заметки, созданные до появления категорий, попадают в постоянные
+    old = database.get_notes(1, kind='permanent')
     assert [n['text'] for n in old] == ['старая']
+    assert database.get_notes(1, '2026-01-01', kind='day') == []
+
+
+def test_notes_day_from_130_migrated_once():
+    """После 1.3.0 старые day-заметки один раз переносятся в постоянные."""
+    import sqlite3
+    tmp = tempfile.mkdtemp()
+    database.DB_PATH = os.path.join(tmp, 'v130.db')
+    conn = sqlite3.connect(database.DB_PATH)
+    conn.execute("""CREATE TABLE notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        date TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'day',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("INSERT INTO notes (user_id, text, date, kind) VALUES (1, 'старая', '2026-01-01', 'day')")
+    conn.commit()
+    conn.close()
+    database.init_db()
+    assert [n['text'] for n in database.get_notes(1, kind='permanent')] == ['старая']
+    assert database.get_notes(1, '2026-01-01', kind='day') == []
+    # новая заметка на день после миграции остаётся на день
+    database.add_note(1, 'новая на день', '2026-01-02', kind='day')
+    database.init_db()
+    assert [n['text'] for n in database.get_notes(1, '2026-01-02', kind='day')] == ['новая на день']
 
 
 def test_update_food_entry_moves_date():

@@ -37,13 +37,17 @@ CHANNEL_NEW = """              showBadge: a["show_badge"] as bool? ?? true,
                       : AudioAttributesUsage.notification,
             ),"""
 DETAILS_OLD = """      category: category,
-      fullScreenIntent: fullScreenIntent,"""
+      fullScreenIntent: fullScreenIntent,
+      when: when,
+      showWhen: showWhen,"""
 DETAILS_NEW = """      // alarm-sound patch
       audioAttributesUsage: channelId.startsWith("alarms")
           ? AudioAttributesUsage.alarm
           : AudioAttributesUsage.notification,
       category: category,
-      fullScreenIntent: fullScreenIntent,"""
+      fullScreenIntent: fullScreenIntent,
+      when: when,
+      showWhen: showWhen,"""
 
 
 def make_wav(sound_id: int) -> bytes:

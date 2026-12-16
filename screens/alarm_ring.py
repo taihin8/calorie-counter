@@ -6,6 +6,10 @@ audio-сервиса может занять время или не удатьс
 
 Звук идёт по каналу будильника (USAGE_ALARM, патч tools/patch_flet_audio.py),
 поэтому слышен даже при выключенном или минимальном медиа-звуке.
+
+Если приложение было свёрнуто, мелодию уже играет системное уведомление
+(60-секундный raw-звук). Тогда диалог показывается без второго плеера, а при
+возврате в приложение его звук подхватывается (start_audio).
 """
 import threading
 
@@ -20,18 +24,55 @@ START_VOLUME = 0.25    # слышно сразу, но не пугает
 
 # держим плееры живыми, пока играют: без ссылки сервис выгружается сборщиком
 _active = []
+# показанные (будильник, точка) — уведомление и планировщик не звонят дважды
+_shown = []
+# активные диалоги: можно включить звук, если приложение вернулось в foreground
+_active_rings = {}
 
 
-def show_ring(page: ft.Page, alarm: dict, point):
-    """Показывает диалог звонка и запускает звук. Возвращает управление сразу."""
+def _ring_key(alarm, point):
+    try:
+        point_key = point.isoformat(timespec="minutes")
+    except Exception:
+        point_key = str(point)
+    return (alarm.get("id"), point_key)
+
+
+def _claim_ring(alarm, point) -> bool:
+    """Первый вызов для этой точки звонка — True, повторный — False."""
+    key = _ring_key(alarm, point)
+    if key in _shown:
+        return False
+    _shown.append(key)
+    del _shown[:-20]
+    return True
+
+
+def show_ring(page: ft.Page, alarm: dict, point, play_audio=True, on_done=None):
+    """Показывает диалог звонка и запускает звук. Возвращает управление сразу.
+
+    play_audio=False — мелодию уже играет нативное уведомление (приложение
+    было свёрнуто); диалог покажем без второго звука.
+    """
+    key = _ring_key(alarm, point)
+    existing = _active_rings.get(key)
+    if existing is not None:
+        if play_audio and not existing["audio"]:
+            existing["audio"] = True
+            existing["start_audio"]()
+        return
+    if not _claim_ring(alarm, point):
+        return
+
     stopped = threading.Event()
-    state = {"player": None, "wake": None}
+    state = {"player": None, "wake": None, "audio": bool(play_audio)}
     note = ft.Text("", size=11, color=ft.Colors.ORANGE)
 
     def finish(e=None):
         if stopped.is_set():
             return
         stopped.set()
+        _active_rings.pop(key, None)
         player = state["player"]
         if player is not None:
             page.run_task(_pause, player)
@@ -40,10 +81,14 @@ def show_ring(page: ft.Page, alarm: dict, point):
         wake = state["wake"]
         if wake is not None:
             page.run_task(_release_wake, wake)
+        if on_done is not None:
+            try:
+                on_done()
+            except Exception:
+                pass
         page.pop_dialog()
 
-    def init_audio():
-        """Плеер и удержание экрана — после показа диалога: сбой звука не скроет звонок."""
+    def create_player():
         try:
             import flet_audio as fa
             data = sound_bytes(alarm.get("sound_id", 0))
@@ -51,12 +96,18 @@ def show_ring(page: ft.Page, alarm: dict, point):
                               release_mode=fa.ReleaseMode.LOOP)
             state["player"] = player
             _active.append(player)
+            threading.Thread(target=ramp, daemon=True).start()
         except Exception as ex:
             note.value = f"Звук недоступен: {type(ex).__name__}"
             try:
                 page.update()
             except Exception:
                 pass
+
+    def init_audio():
+        """Плеер и удержание экрана — после показа диалога: сбой звука не скроет звонок."""
+        if state["audio"]:
+            create_player()
         # экран не должен погаснуть, пока звенит
         try:
             wake = ft.Wakelock()
@@ -64,6 +115,12 @@ def show_ring(page: ft.Page, alarm: dict, point):
             page.run_task(_hold_wake, wake)
         except Exception:
             pass
+
+    def start_audio():
+        if stopped.is_set() or state["player"] is not None:
+            return
+        state["audio"] = True
+        create_player()
 
     def ramp():
         """Плавно поднимаем громкость, пока не остановили."""
@@ -97,11 +154,10 @@ def show_ring(page: ft.Page, alarm: dict, point):
         ], spacing=4, tight=True),
         actions=[ft.ElevatedButton("Стоп", on_click=finish)],
     )
-    page.show_dialog(dialog)
-
+    _active_rings[key] = {"audio": state["audio"], "start_audio": start_audio}
     page.run_thread(init_audio)
+    page.show_dialog(dialog)
     bring_to_front()
-    threading.Thread(target=ramp, daemon=True).start()
     timer = threading.Timer(RING_SECONDS, finish)
     timer.daemon = True
     timer.start()

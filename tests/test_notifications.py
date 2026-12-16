@@ -86,6 +86,47 @@ def test_stop_without_service_just_disables():
     assert svc.on_alarm_tap is None
 
 
+def test_alarm_channel_helpers():
+    from services.notifications import (
+        alarm_channel_id, alarm_channel_name, alarm_sound_resource, alarm_sound_id,
+    )
+    assert alarm_sound_id({"sound_id": 2}) == 2
+    assert alarm_sound_id({"sound_id": 99}) == 0
+    assert alarm_sound_id({}) == 0
+    assert alarm_channel_id(2) == "alarms_v2_2"
+    assert alarm_sound_resource(2) == "alarm_2"
+    assert "Лес" in alarm_channel_name(2)
+
+
+def test_schedule_alarm_uses_alarm_sound_and_fullscreen():
+    """Уведомление будильника: свой 60-секундный звук, alarm_clock и full-screen."""
+    import asyncio
+    from services.notifications import NativeNotifications
+
+    class FakeService:
+        def __init__(self):
+            self.calls = []
+
+        async def schedule_notification(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+
+    svc = NativeNotifications(object(), 1)
+    svc.service = FakeService()
+    alarm = {"id": 7, "enabled": 1, "days": "1111111",
+             "start_time": "09:00", "end_time": "10:00",
+             "interval_minutes": 60, "sound_id": 3}
+    asyncio.run(svc._schedule_alarm_one(alarm))
+    args, kwargs = svc.service.calls[0]
+    assert args[0] == 2007
+    assert kwargs["channel_id"] == "alarms_v2_3"
+    assert kwargs["sound"] == "alarm_3"
+    assert kwargs["importance"] == "max"
+    assert kwargs["schedule_mode"] == "alarm_clock"
+    assert kwargs["full_screen_intent"] is True
+    assert kwargs["category"] == "alarm"
+    assert kwargs["timeout_after"] == 60000
+
+
 def test_payload_from_event_variants():
     """Dart отдаёт payload то словарём, то JSON-строкой — оба обязаны работать."""
     from services.notifications import payload_from, alarm_payload

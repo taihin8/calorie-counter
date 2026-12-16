@@ -53,6 +53,7 @@ jobs:
                 --project-root build/flutter \
                 --foreground-service-type specialUse \
                 --foreground-service-subtype "Keeps scheduled alarms running"
+              python3 tools/patch_alarm_background.py
               flet_build
             '
 

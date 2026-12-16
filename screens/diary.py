@@ -367,10 +367,17 @@ def diary_screen(page: ft.Page):
             from screens.alarm_editor import alarm_editor_dialog
             alarm_editor_dialog(page, user['id'], None, on_saved=_saved)
 
+        def ask_permissions(e):
+            svc = notifications_ref[0]
+            if svc is not None:
+                page.run_task(svc.request_background_permissions)
+
         dialog = ft.AlertDialog(
             title=ft.Text("Будильник"),
             content=container,
             actions=[
+                ft.TextButton("Разрешения", tooltip="Уведомления и полноэкранный звонок",
+                              on_click=ask_permissions),
                 ft.TextButton("Закрыть", on_click=lambda e: page.pop_dialog()),
                 ft.ElevatedButton("＋ Добавить", on_click=add),
             ],
@@ -1117,12 +1124,26 @@ def diary_screen(page: ft.Page):
     refresh_reminders()
 
     # ---------- Будильник: фоновый опрос расписания ----------
-    def _ring(alarm, point):
+    app_state = ["RESUMED"]
+
+    def _ring(alarm, point, from_notification=False):
         """Вызывается из потока планировщика — звонок показываем в UI-потоке."""
         def show():
             try:
                 from screens.alarm_ring import show_ring
-                show_ring(page, alarm, point)
+                svc = notifications_ref[0]
+                foreground = from_notification or app_state[0] == "RESUMED"
+                if foreground and svc is not None:
+                    # приложение активно — забираем звонок себе,
+                    # нативное уведомление гасим и перепланируем
+                    svc.refresh()
+
+                def ring_done():
+                    if svc is not None:
+                        svc.refresh()
+
+                show_ring(page, alarm, point, play_audio=foreground,
+                          on_done=ring_done)
                 refresh_alarms_if_open()
             except Exception as ex:
                 _log_error("alarm_ring", ex)
@@ -1227,8 +1248,11 @@ def diary_screen(page: ft.Page):
         except Exception:
             return
         if "RESUME" in state or "SHOW" in state:
+            app_state[0] = "RESUMED"
             page.run_task(_notifications.check_launch)
             page.run_thread(lambda: (refresh(), refresh_notes()))
+        elif any(word in state for word in ("PAUSE", "HIDE", "STOP", "INACTIVE", "DETACH")):
+            app_state[0] = "BACKGROUND"
 
     page.on_app_lifecycle_state_change = _on_lifecycle
 

@@ -166,6 +166,26 @@ Flet перегенерирует `build\flutter` при смене опций, 
 & ".\.venv\Scripts\python.exe" -m pytest tests\ -q
 ```
 
+## Фоновый звонок будильника (нативное уведомление на 60 секунд)
+
+Когда приложение свёрнуто, Android может заморозить Python-поток. Поэтому
+звонок дублируется системным уведомлением: на канале будильника лежит
+60-секундная мелодия (raw-ресурсы `alarm_0.wav` … `alarm_4.wav`),
+звук идёт по потоку будильника (`USAGE_ALARM`), а full-screen intent
+поднимает приложение поверх экрана блокировки. При возврате в приложение
+оно забирает звонок себе (диалог на минуту) и гасит уведомление.
+
+Патч применяется **после первого прохода** сборки и **до второго**:
+
+```powershell
+& ".venv\Scripts\python.exe" tools\patch_alarm_background.py
+```
+
+Скрипт идемпотентный: создаёт raw-звуки в `build/flutter/android/app/src/main/res/raw`
+и добавляет `audioAttributesUsage: alarm` каналам/уведомлениям `alarms*`
+в Dart-части `flet_android_notifications`. В `.tmp\build_v.bat` вызов уже
+добавлен.
+
 ## Релиз на GitHub
 
 APK > 100 МБ — ТОЛЬКО через API релизов, не через git (`.gitignore` исключает build/ и *.apk):

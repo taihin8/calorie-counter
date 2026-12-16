@@ -12,6 +12,8 @@
 import json
 import sys
 
+from services.alarm_service import SOUNDS
+
 # стадии напоминаний: за день до даты и в саму дату
 LEAD_DAYS = 1
 # id уведомления сервиса: 0 недопустим
@@ -20,6 +22,35 @@ SERVICE_ID = 1000
 ALARM_ID_BASE = 2000
 # префикс payload: по нему узнаём, что нажали именно уведомление будильника
 ALARM_PREFIX = "alarm:"
+# новые каналы будильника (отдельный звук на каждый трек и поток будильника)
+ALARM_CHANNEL_PREFIX = "alarms_v2_"
+# сколько звучит нативное уведомление будильника
+ALARM_RING_MS = 60_000
+
+
+def _normalize_sound_id(sound_id) -> int:
+    """Номер трека будильника; испорченное значение -> первый трек."""
+    try:
+        value = int(sound_id or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return value if 0 <= value < len(SOUNDS) else 0
+
+
+def alarm_sound_id(alarm) -> int:
+    return _normalize_sound_id(alarm.get("sound_id", 0))
+
+
+def alarm_channel_id(sound_id: int) -> str:
+    return f"{ALARM_CHANNEL_PREFIX}{_normalize_sound_id(sound_id)}"
+
+
+def alarm_channel_name(sound_id: int) -> str:
+    return f"Будильник: {SOUNDS[_normalize_sound_id(sound_id)]}"
+
+
+def alarm_sound_resource(sound_id: int) -> str:
+    return f"alarm_{_normalize_sound_id(sound_id)}"
 
 
 def alarm_payload(alarm_id, point_iso: str) -> str:
@@ -153,14 +184,18 @@ class NativeNotifications:
                 channel_description="Памятные дни и дни рождения",
                 importance="high", play_sound=True, enable_vibration=True),
             "канал напоминаний")
-        # канал будильника: со звуком и высокой важностью, иначе уведомление
-        # приходит «молча» и звонок не слышно
-        await self._bounded(
-            self.service.create_notification_channel(
-                "alarms", "Будильник",
-                channel_description="Звонок будильника",
-                importance="high", play_sound=True, enable_vibration=True),
-            "канал будильника")
+        # каналы будильника: у каждого трека свой 60-секундный звук в raw/,
+        # важность max и поток будильника (патч Dart-части при сборке)
+        for sound_id in range(len(SOUNDS)):
+            await self._bounded(
+                self.service.create_notification_channel(
+                    alarm_channel_id(sound_id),
+                    alarm_channel_name(sound_id),
+                    channel_description="Звонок будильника",
+                    importance="max", play_sound=True,
+                    sound=alarm_sound_resource(sound_id),
+                    enable_vibration=True),
+                f"канал будильника {sound_id}")
         # проверка точных будильников — обычный запрос, экран не открывает
         try:
             allowed = await self._bounded(
@@ -182,6 +217,14 @@ class NativeNotifications:
         if not self.enabled:
             return
         self.page.run_task(self._refresh)
+
+    async def request_background_permissions(self):
+        """Открывает разрешения Android для звонка в фоне (кнопка в диалоге)."""
+        if not self.enabled or self.service is None:
+            return
+        await self._bounded(self.service.request_permissions(), "разрешения")
+        await self._bounded(self.service.request_full_screen_intent_permission(),
+                            "полноэкранное окно")
 
     async def _refresh(self):
         await self._reschedule()
@@ -285,7 +328,7 @@ class NativeNotifications:
             # отметку ставим до звонка: повторное нажатие не позвонит снова
             mark_alarm_fired(alarm_id, point.isoformat(timespec="seconds"))
             if self.on_alarm_tap:
-                self.on_alarm_tap(alarm, point)
+                self.on_alarm_tap(alarm, point, from_notification=True)
         except Exception as ex:
             _log(f"звонок по уведомлению: {type(ex).__name__}: {ex}")
 
@@ -320,19 +363,22 @@ class NativeNotifications:
         except Exception as ex:
             _log(f"расписание будильника: {type(ex).__name__}")
             return
+        sound_id = alarm_sound_id(alarm)
         await self.service.schedule_notification(
             ALARM_ID_BASE + int(alarm["id"]),
             f"⏰ Будильник · {point.strftime('%H:%M')}",
             format_schedule(alarm),
             point,
             payload=alarm_payload(alarm["id"], point.isoformat(timespec="minutes")),
-            channel_id="alarms", channel_name="Будильник",
+            channel_id=alarm_channel_id(sound_id),
+            channel_name=alarm_channel_name(sound_id),
             channel_description="Звонок будильника",
-            importance="high", play_sound=True, enable_vibration=True,
+            importance="max", play_sound=True, enable_vibration=True,
+            sound=alarm_sound_resource(sound_id),
+            timeout_after=ALARM_RING_MS,
             category="alarm", full_screen_intent=True,
-            # точное время: иначе система может позвонить с задержкой до часа
-            schedule_mode="exact_allow_while_idle" if self.exact
-                          else "inexact_allow_while_idle",
+            # setAlarmClock точен без разрешения SCHEDULE_EXACT_ALARM
+            schedule_mode="alarm_clock",
         )
 
     # ---------- Будильник: удержание процесса ----------

@@ -4,7 +4,7 @@ from calendar import monthrange
 import math
 import time
 from database import (add_food_entry, get_daily_food, get_daily_calories,
-                      add_note, get_notes, delete_note, update_note,
+                      add_note, get_notes, delete_note, update_note, set_note_kind,
                       delete_food_entry, update_food_entry,
                       get_daily_totals, get_period_stats, get_recent_products,
                       get_calorie_goal, set_calorie_goal, get_goal_progress,
@@ -112,8 +112,18 @@ def diary_screen(page: ft.Page):
     date_text = ft.Text(_format_date(selected_date), size=14, weight=ft.FontWeight.BOLD)
     stats_text = ft.Text("", size=11, color=GREY)
     food_list = ft.Column(spacing=6)
-    note_input = ft.TextField(label="Новая заметка", expand=True, multiline=True)
+    note_input = ft.TextField(label="Новая заметка на день", expand=True, multiline=True)
     notes_list = ft.Column(spacing=6)
+    notes_mode = ["day"]
+    notes_switch = ft.SegmentedButton(
+        segments=[
+            ft.Segment(value="permanent", label=ft.Text("Постоянные")),
+            ft.Segment(value="day", label=ft.Text("На день")),
+        ],
+        selected=["day"],
+        allow_empty_selection=False,
+        on_change=lambda e: on_notes_mode_change(e),
+    )
     reminders_list = ft.Column(spacing=6)
 
     # скрытая кнопка-«приёмник» фокуса: перевод фокуса на неё снимает
@@ -767,12 +777,45 @@ def diary_screen(page: ft.Page):
     # ---------- Заметки ----------
     note_font = [get_note_font_size(user['id'])]   # текущий размер шрифта
 
+    def _note_input_label():
+        return "Новая постоянная заметка" if notes_mode[0] == "permanent" \
+            else "Новая заметка на день"
+
+    def _set_notes_mode(mode):
+        notes_mode[0] = mode
+        notes_switch.selected = [mode]
+        note_input.label = _note_input_label()
+        refresh_notes()
+
+    def on_notes_mode_change(e):
+        selected = getattr(e.control, "selected", None) or ["day"]
+        _set_notes_mode(selected[0])
+
+    def move_note(nid, to_kind):
+        """Переносит заметку между постоянными и заметками на день."""
+        if to_kind == "day":
+            set_note_kind(nid, "day", selected_date)
+            msg = f"Заметка перенесена на {selected_date}"
+        else:
+            set_note_kind(nid, "permanent")
+            msg = "Заметка стала постоянной"
+        _set_notes_mode(to_kind)
+        page.show_dialog(ft.SnackBar(ft.Text(msg)))
+
     def refresh_notes():
-        notes = get_notes(user['id'], selected_date)
+        mode = notes_mode[0]
+        notes = get_notes(user['id'],
+                          entry_date=selected_date if mode == "day" else None,
+                          kind=mode)
         notes_list.controls.clear()
         if not notes:
-            notes_list.controls.append(empty("Пока нет заметок"))
+            notes_list.controls.append(empty(
+                "Постоянных заметок пока нет" if mode == "permanent"
+                else "На выбранный день заметок нет"))
         size = note_font[0]
+        target = "day" if mode == "permanent" else "permanent"
+        move_tip = "Перенести на выбранный день" if target == "day" \
+            else "Сделать постоянной"
         for n in notes:
             # текст переносится целиком: раньше обрезался на 45 символах
             # и прочитать заметку можно было только открыв её на изменение
@@ -780,13 +823,18 @@ def diary_screen(page: ft.Page):
                 row_card(ft.Row([
                     ft.Column([
                         ft.Text(n["text"], size=size, no_wrap=False, selectable=True),
-                        ft.Text(n["date"], size=10,
+                        ft.Text("постоянная" if mode == "permanent" else n["date"],
+                                size=10,
                                 color=ft.Colors.ON_SURFACE_VARIANT),
                     ], expand=True, spacing=2),
-                    ft.Column([
+                    ft.Row([
                         ft.IconButton(ft.Icons.EDIT_OUTLINED, icon_size=14, width=26, height=26, padding=0,
                                       tooltip="Изменить",
                                       on_click=lambda _, nid=n['id'], txt=n['text']: edit_note(nid, txt)),
+                        ft.IconButton(ft.Icons.PUSH_PIN, icon_size=14, width=26, height=26, padding=0,
+                                      tooltip=move_tip,
+                                      on_click=lambda _, nid=n['id'], to=target:
+                                          move_note(nid, to)),
                         ft.IconButton(ft.Icons.DELETE_OUTLINE, icon_size=14, width=26, height=26, padding=0,
                                       tooltip="Удалить",
                                       on_click=lambda _, nid=n['id']:
@@ -1037,12 +1085,14 @@ def diary_screen(page: ft.Page):
         ))
 
     def save_note(e):
+        mode = notes_mode[0]
         text = (note_input.value or "").strip()
         if not text:
             return
-        add_note(user['id'], text, selected_date)
+        entry_date = selected_date if mode == "day" else date.today().isoformat()
+        add_note(user['id'], text, entry_date, kind=mode)
         note_input.value = ""
-        note_input.label = "Новая заметка"
+        note_input.label = _note_input_label()
         refresh_notes()
 
     # ---------- Голосовой ввод заметок ----------
@@ -1050,7 +1100,7 @@ def diary_screen(page: ft.Page):
         def on_result(text):
             note_input.fill_color = None
             if text:
-                note_input.label = "Новая заметка"
+                note_input.label = _note_input_label()
                 note_input.value = (note_input.value or "") + (" " + text if note_input.value else text)
             else:
                 note_input.label = "Не расслышал, попробуйте ещё раз"
@@ -1282,10 +1332,11 @@ def diary_screen(page: ft.Page):
                                     ft.IconButton(ft.Icons.SEND, tooltip="Сохранить",
                                                   on_click=save_note),
                                 ], spacing=2),
-                                section_title("📝 Заметки за выбранный день",
+                                section_title("📝 Заметки",
                                               ft.IconButton(ft.Icons.FORMAT_SIZE,
                                                             tooltip="Размер шрифта заметок",
                                                             icon_size=18, on_click=choose_font)),
+                                notes_switch,
                                 notes_list,
                             ], spacing=6, scroll=ft.ScrollMode.ADAPTIVE, expand=True),
                             # --- вкладка 3: напоминания ---

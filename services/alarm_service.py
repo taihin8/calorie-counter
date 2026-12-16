@@ -1,8 +1,8 @@
 """Будильник: валидация настроек и расчёт точек срабатывания."""
 from datetime import datetime, timedelta
 
-# Шаги интервала, разрешённые спецификацией (15/30/60/120 мин)
-ALLOWED_INTERVALS = (15, 30, 60, 120)
+# Шаги интервала (15/30/60/120/240 мин)
+ALLOWED_INTERVALS = (15, 30, 60, 120, 240)
 # Имена встроенных звуков (id = индекс в списке)
 SOUNDS = ["Дождь", "Ручей", "Лес", "Озеро", "Ветер"]
 # Пресеты дней недели: '0'=Пн … '6'=Вс (monday=0)
@@ -12,6 +12,17 @@ DAY_PRESETS = {
     "weekends":  "0000011",
 }
 DAY_NAMES = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+# подписи интервалов для интерфейса и расписания
+INTERVAL_LABELS = {
+    15: "15 мин", 30: "30 мин", 60: "1 час",
+    120: "2 часа", 240: "4 часа",
+}
+
+
+def interval_label(minutes: int) -> str:
+    """Подпись шага интервала; неизвестный шаг — в минутах."""
+    return INTERVAL_LABELS.get(minutes, f"{minutes} мин")
 
 
 def parse_time(value: str) -> int:
@@ -80,6 +91,8 @@ def format_schedule(alarm: dict) -> str:
     step = alarm["interval_minutes"]
     if step == 60:
         step_txt = "каждый час"
+    elif step in (120, 240):
+        step_txt = f"каждые {step // 60} часа"
     else:
         step_txt = f"каждые {step} мин"
     return f"{days_txt} · {alarm['start_time']}–{alarm['end_time']} · {step_txt}"

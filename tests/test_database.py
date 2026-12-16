@@ -169,6 +169,51 @@ def test_notes_filter_by_date():
     assert [n['text'] for n in database.get_notes(uid, '2026-01-02')] == ['вторая']
 
 
+def test_note_kinds_and_move():
+    uid = database.add_user('notekinds', 'p')
+    database.add_note(uid, 'постоянная', '2026-01-01', kind='permanent')
+    database.add_note(uid, 'на день', '2026-01-02', kind='day')
+    permanent = database.get_notes(uid, kind='permanent')
+    assert [n['text'] for n in permanent] == ['постоянная']
+    today = database.get_notes(uid, '2026-01-02', kind='day')
+    assert [n['text'] for n in today] == ['на день']
+    # постоянная не зависит от выбранной даты
+    assert database.get_notes(uid, '2026-01-02', kind='permanent') == permanent
+
+    note_id = permanent[0]['id']
+    database.set_note_kind(note_id, 'day', '2026-01-03')
+    assert database.get_notes(uid, kind='permanent') == []
+    moved = database.get_notes(uid, '2026-01-03', kind='day')
+    assert [n['text'] for n in moved] == ['постоянная']
+
+    database.set_note_kind(note_id, 'permanent')
+    assert [n['text'] for n in database.get_notes(uid, kind='permanent')] == ['постоянная']
+    assert database.get_notes(uid, '2026-01-03', kind='day') == []
+    with pytest.raises(ValueError):
+        database.set_note_kind(note_id, 'unknown')
+
+
+def test_notes_kind_migration_from_old_schema():
+    import sqlite3
+    tmp = tempfile.mkdtemp()
+    database.DB_PATH = os.path.join(tmp, 'old.db')
+    conn = sqlite3.connect(database.DB_PATH)
+    conn.execute("""CREATE TABLE notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        date TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("INSERT INTO notes (user_id, text, date) VALUES (1, 'старая', '2026-01-01')")
+    conn.commit()
+    conn.close()
+    database.init_db()
+    cols = [r['name'] for r in database.get_db().execute("PRAGMA table_info(notes)").fetchall()]
+    assert 'kind' in cols
+    old = database.get_notes(1, '2026-01-01', kind='day')
+    assert [n['text'] for n in old] == ['старая']
+
+
 def test_update_food_entry_moves_date():
     uid = database.add_user('move', 'p')
     database.add_food_entry(uid, 'Продукт', 100, 100, '2026-01-01')

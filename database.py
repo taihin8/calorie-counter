@@ -95,6 +95,7 @@ def init_db():
             user_id INTEGER NOT NULL,
             text TEXT NOT NULL,
             date TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'day',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
@@ -130,6 +131,10 @@ def init_db():
         conn.execute("ALTER TABLE users ADD COLUMN note_font_size INTEGER DEFAULT 10")
     if 'reminder_font_size' not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN reminder_font_size INTEGER DEFAULT 10")
+    # миграция: заметки бывают на день или постоянные
+    note_cols = [r['name'] for r in conn.execute("PRAGMA table_info(notes)").fetchall()]
+    if 'kind' not in note_cols:
+        conn.execute("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'day'")
     # миграция: отметка последнего звонка (чтобы не звонить дважды)
     alarm_cols = [r['name'] for r in conn.execute("PRAGMA table_info(alarms)").fetchall()]
     if 'last_fired' not in alarm_cols:
@@ -194,26 +199,57 @@ def get_daily_calories(user_id, entry_date=None):
     conn.close()
     return row['total']
 
-def add_note(user_id, text, entry_date=None):
+NOTE_KINDS = ("day", "permanent")
+
+
+def _check_note_kind(kind):
+    if kind not in NOTE_KINDS:
+        raise ValueError(f"Неизвестный вид заметки: {kind}")
+
+
+def add_note(user_id, text, entry_date=None, kind="day"):
+    _check_note_kind(kind)
     entry_date = entry_date or str(date.today())
     conn = get_db()
-    conn.execute("INSERT INTO notes (user_id, text, date) VALUES (?, ?, ?)", (user_id, text, entry_date))
+    conn.execute(
+        "INSERT INTO notes (user_id, text, date, kind) VALUES (?, ?, ?, ?)",
+        (user_id, text, entry_date, kind))
     conn.commit()
     conn.close()
 
-def get_notes(user_id, entry_date=None):
+def get_notes(user_id, entry_date=None, kind=None):
+    if kind is not None:
+        _check_note_kind(kind)
     conn = get_db()
-    if entry_date:
-        rows = conn.execute(
-            "SELECT * FROM notes WHERE user_id = ? AND date = ? ORDER BY id DESC",
-            (user_id, entry_date)).fetchall()
+    query = "SELECT * FROM notes WHERE user_id = ?"
+    params = [user_id]
+    if kind:
+        query += " AND kind = ?"
+        params.append(kind)
+    if entry_date and kind != "permanent":
+        query += " AND date = ?"
+        params.append(entry_date)
+    if kind == "permanent":
+        query += " ORDER BY id DESC"
     else:
-        rows = conn.execute(
-            "SELECT * FROM notes WHERE user_id = ? ORDER BY date DESC, id DESC",
-            (user_id,)).fetchall()
+        query += " ORDER BY date DESC, id DESC"
+    rows = conn.execute(query, params).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
+
+def set_note_kind(note_id, kind, entry_date=None):
+    """Переносит заметку между «на день» и «постоянные»."""
+    _check_note_kind(kind)
+    conn = get_db()
+    if kind == "day":
+        entry_date = entry_date or str(date.today())
+        conn.execute("UPDATE notes SET kind = ?, date = ? WHERE id = ?",
+                     (kind, entry_date, note_id))
+    else:
+        conn.execute("UPDATE notes SET kind = ? WHERE id = ?", (kind, note_id))
+    conn.commit()
+    conn.close()
 def delete_note(note_id):
     conn = get_db()
     conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))

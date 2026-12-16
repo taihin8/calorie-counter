@@ -3,6 +3,7 @@ import flet as ft
 from database import add_alarm, update_alarm, get_alarm, delete_alarm
 from services.alarm_service import (
     validate_alarm, DAY_PRESETS, DAY_NAMES, SOUNDS, ALLOWED_INTERVALS,
+    interval_label,
 )
 
 
@@ -44,7 +45,7 @@ def alarm_editor_dialog(page: ft.Page, user_id: int, alarm_id=None, on_saved=Non
 
     interval = ft.RadioGroup(
         content=ft.Row([
-            ft.Radio(value=str(s), label=f"{s} мин")
+            ft.Radio(value=str(s), label=interval_label(s))
             for s in ALLOWED_INTERVALS
         ], wrap=True),
         value=str(alarm["interval_minutes"]) if alarm else "60",

@@ -4,7 +4,7 @@ import pytest
 from datetime import date, datetime
 from services.alarm_service import (
     parse_time, validate_alarm, alarm_points, schedule_for_day,
-    format_schedule, next_occurrence, DAY_PRESETS,
+    format_schedule, next_occurrence, DAY_PRESETS, interval_label,
 )
 
 def test_parse_time():
@@ -27,6 +27,15 @@ def test_validate_end_before_start():
 def test_validate_interval():
     with pytest.raises(ValueError):
         validate_alarm("08:00", "09:00", 45, "1111111", 0)
+
+def test_four_hour_interval():
+    validate_alarm("08:00", "20:00", 240, "1111111", 0)
+    assert alarm_points("08:00", "20:00", 240, "1111111") == [
+        8 * 60, 12 * 60, 16 * 60, 20 * 60]
+    alarm = {"days": "1111111", "start_time": "08:00",
+             "end_time": "20:00", "interval_minutes": 240}
+    assert format_schedule(alarm).endswith("каждые 4 часа")
+    assert interval_label(240) == "4 часа"
 
 def test_validate_days():
     with pytest.raises(ValueError):

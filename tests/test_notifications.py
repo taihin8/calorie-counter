@@ -77,6 +77,15 @@ def test_alarm_ids_do_not_clash_with_reminders():
     assert ALARM_ID_BASE > 1000
 
 
+def test_stop_without_service_just_disables():
+    """stop() без подключённого пакета не падает и снимает обработчик."""
+    svc = NativeNotifications(_Page(), 1)
+    svc.on_alarm_tap = lambda *a: None
+    svc.stop()
+    assert svc.enabled is False
+    assert svc.on_alarm_tap is None
+
+
 def test_payload_from_event_variants():
     """Dart отдаёт payload то словарём, то JSON-строкой — оба обязаны работать."""
     from services.notifications import payload_from, alarm_payload

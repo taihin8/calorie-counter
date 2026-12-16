@@ -1,8 +1,44 @@
 import sqlite3
 import os
-from datetime import date
+import hashlib
+import hmac
+import math
+import secrets
+from datetime import date, timedelta
 
 DB_PATH = None  # задаётся при первом обращении
+
+# Пароли хранятся только как хеш PBKDF2; старые открытые пароли
+# переводятся на хеш при первом успешном входе.
+_PASSWORD_PREFIX = "pbkdf2_sha256"
+_PASSWORD_ITERATIONS = 100_000
+
+
+def _hash_password(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", str(password or "").encode("utf-8"),
+        bytes.fromhex(salt), _PASSWORD_ITERATIONS).hex()
+    return f"{_PASSWORD_PREFIX}${_PASSWORD_ITERATIONS}${salt}${digest}"
+
+
+def _is_password_hash(stored):
+    return isinstance(stored, str) and stored.startswith(_PASSWORD_PREFIX + "$")
+
+
+def _verify_password(password, stored):
+    """Проверяет пароль; поддерживает старые записи открытым текстом."""
+    password = str(password or "")
+    if _is_password_hash(stored):
+        try:
+            _, iterations, salt, digest = stored.split("$", 3)
+            calc = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"),
+                bytes.fromhex(salt), int(iterations)).hex()
+        except (ValueError, TypeError):
+            return False
+        return hmac.compare_digest(calc, digest)
+    return hmac.compare_digest(password, str(stored or ""))
 
 
 def _default_db_path():
@@ -104,7 +140,8 @@ def init_db():
 def add_user(username, password):
     conn = get_db()
     try:
-        conn.execute("INSERT INTO users (username, password) VALUES (?, ?)", (username, password))
+        conn.execute("INSERT INTO users (username, password) VALUES (?, ?)",
+                     (username, _hash_password(password)))
         conn.commit()
         return conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()['id']
     except sqlite3.IntegrityError:
@@ -114,9 +151,19 @@ def add_user(username, password):
 
 def get_user(username, password):
     conn = get_db()
-    user = conn.execute("SELECT * FROM users WHERE username = ? AND password = ?", (username, password)).fetchone()
+    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if not row or not _verify_password(password, row['password']):
+        conn.close()
+        return None
+    user = dict(row)
+    if not _is_password_hash(row['password']):
+        # миграция: были открытым текстом — сохраняем хеш
+        user['password'] = _hash_password(password)
+        conn.execute("UPDATE users SET password = ? WHERE id = ?",
+                     (user['password'], row['id']))
+        conn.commit()
     conn.close()
-    return dict(user) if user else None
+    return user
 
 def get_user_by_username(username):
     """Для автовхода: достаёт пользователя по логину без пароля."""
@@ -154,9 +201,16 @@ def add_note(user_id, text, entry_date=None):
     conn.commit()
     conn.close()
 
-def get_notes(user_id):
+def get_notes(user_id, entry_date=None):
     conn = get_db()
-    rows = conn.execute("SELECT * FROM notes WHERE user_id = ? ORDER BY date DESC, id DESC", (user_id,)).fetchall()
+    if entry_date:
+        rows = conn.execute(
+            "SELECT * FROM notes WHERE user_id = ? AND date = ? ORDER BY id DESC",
+            (user_id, entry_date)).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM notes WHERE user_id = ? ORDER BY date DESC, id DESC",
+            (user_id,)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
@@ -178,10 +232,15 @@ def delete_food_entry(entry_id):
     conn.commit()
     conn.close()
 
-def update_food_entry(entry_id, product_name, calories, grams):
+def update_food_entry(entry_id, product_name, calories, grams, entry_date=None):
     conn = get_db()
-    conn.execute("UPDATE food_entries SET product_name = ?, calories = ?, grams = ? WHERE id = ?",
-                 (product_name, calories, grams, entry_id))
+    if entry_date:
+        conn.execute(
+            "UPDATE food_entries SET product_name = ?, calories = ?, grams = ?, date = ? WHERE id = ?",
+            (product_name, calories, grams, entry_date, entry_id))
+    else:
+        conn.execute("UPDATE food_entries SET product_name = ?, calories = ?, grams = ? WHERE id = ?",
+                     (product_name, calories, grams, entry_id))
     conn.commit()
     conn.close()
 
@@ -192,15 +251,65 @@ def get_entry_dates(user_id):
     conn.close()
     return [r['date'] for r in rows]
 
+
+def get_daily_totals(user_id):
+    """Сумма ккал по датам: {дата: ккал}. Для подсветки календаря."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT date, SUM(calories * grams / 100.0) AS total "
+        "FROM food_entries WHERE user_id = ? GROUP BY date", (user_id,)).fetchall()
+    conn.close()
+    return {r['date']: r['total'] or 0 for r in rows}
+
+
+def get_period_stats(user_id, end_date, days=7):
+    """(среднее ккал в день с записями, число дней с записями) за период."""
+    end = date.fromisoformat(end_date)
+    start = end - timedelta(days=days - 1)
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT date, SUM(calories * grams / 100.0) AS total "
+        "FROM food_entries WHERE user_id = ? AND date BETWEEN ? AND ? "
+        "GROUP BY date", (user_id, start.isoformat(), end.isoformat())).fetchall()
+    conn.close()
+    totals = [r['total'] or 0 for r in rows]
+    if not totals:
+        return 0.0, 0
+    return sum(totals) / len(totals), len(totals)
+
+
+def get_recent_products(user_id, limit=5):
+    """Последние уникальные продукты пользователя (свежие сверху)."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT product_name, calories, grams FROM food_entries "
+        "WHERE user_id = ? ORDER BY id DESC", (user_id,)).fetchall()
+    conn.close()
+    seen = set()
+    result = []
+    for r in rows:
+        key = r['product_name'].strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(dict(r))
+        if len(result) >= limit:
+            break
+    return result
+
 DEFAULT_GOAL = 2000
 
 def get_calorie_goal(user_id):
     conn = get_db()
     row = conn.execute("SELECT calorie_goal FROM users WHERE id = ?", (user_id,)).fetchone()
     conn.close()
-    return row['calorie_goal'] if row and row['calorie_goal'] else DEFAULT_GOAL
+    value = row['calorie_goal'] if row else None
+    return value if value is not None and value > 0 else DEFAULT_GOAL
 
 def set_calorie_goal(user_id, goal):
+    goal = float(goal)
+    if not math.isfinite(goal) or goal <= 0:
+        raise ValueError("Цель должна быть положительным числом")
     conn = get_db()
     conn.execute("UPDATE users SET calorie_goal = ? WHERE id = ?", (goal, user_id))
     conn.commit()

@@ -28,3 +28,28 @@ def test_parse_decimal():
     name, cal, grams = parse_food_text("творог 121,5 калорий на 100 грамм")
     assert cal == 121.5
     assert grams == 100
+
+def test_parse_number_without_unit_after_name():
+    name, cal, grams = parse_food_text("яблоко 52")
+    assert name == "яблоко"
+    assert cal == 52
+    assert grams is None
+
+def test_parse_attached_unit():
+    assert parse_food_text("яблоко 100г") == ("яблоко", None, 100)
+    assert parse_food_text("яблоко 52ккал") == ("яблоко", 52, None)
+
+def test_parse_zero_calories():
+    assert parse_food_text("вода 0 ккал")[1] == 0
+
+def test_parse_percent_stays_in_name():
+    name, cal, grams = parse_food_text("творог 5% 121 ккал")
+    assert name == "творог 5%"
+    assert cal == 121
+    assert grams is None
+
+def test_parse_quantity_before_name():
+    assert parse_food_text("2 яблока") == ("яблока", None, None)
+
+def test_parse_only_calories_has_no_name():
+    assert parse_food_text("100 калорий") == ("", 100, None)

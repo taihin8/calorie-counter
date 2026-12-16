@@ -29,3 +29,8 @@ def test_guess_multiword():
 
 def test_guess_unknown():
     assert guess_calories("экзотическое блюдо") is None
+
+def test_guess_zero_calories_is_not_none():
+    """Вода и чай существуют в базе с 0 ккал — это не «не найдено»."""
+    assert guess_calories("вода") == 0
+    assert guess_calories("чай") == 0

@@ -107,6 +107,29 @@ class NativeNotifications:
             self.enabled = False
             return False
 
+    def stop(self):
+        """Выход/смена пользователя: снимаем уведомления и останавливаем сервис."""
+        self.enabled = False
+        self.on_alarm_tap = None
+        if self.service is None:
+            return
+        try:
+            self.page.run_task(self._shutdown)
+        except Exception as ex:
+            _log(f"остановка: {type(ex).__name__}: {ex}")
+
+    async def _shutdown(self):
+        try:
+            await self.service.cancel_all()
+        except Exception as ex:
+            _log(f"отмена уведомлений: {type(ex).__name__}")
+        if self.service_running:
+            try:
+                await self.service.stop_foreground_service()
+                self.service_running = False
+            except Exception as ex:
+                _log(f"остановка сервиса: {type(ex).__name__}")
+
     async def _bounded(self, coro, what: str, timeout: float = 3.0):
         """Ждёт ответ плагина не дольше timeout.
 
@@ -219,6 +242,8 @@ class NativeNotifications:
         Dart присылает событие по-разному (словарь или JSON-строка), поэтому
         разбираем оба вида — иначе нажатие молча терялось.
         """
+        if not self.enabled:
+            return
         try:
             payload = payload_from(getattr(e, "data", None))
         except Exception as ex:
